@@ -64,6 +64,26 @@ if (-not $dwriteText.Contains('#include <string>')) {
     [IO.File]::WriteAllText($dwrite, $dwriteText.Replace('#include <string_view>', "#include <string>`n#include <string_view>"))
 }
 
+# Use the bundled V8 Windows x64 stack scanner, as upstream V8 does.
+# The MiniBlink project instead feeds an AT&T assembly block to clang-cl.
+$v8 = Join-Path $root 'build/v8/v8_1.vcxproj'
+$v8Text = [IO.File]::ReadAllText($v8)
+$stack = '..\..\v8\src\heap\base\asm\x64\push_registers_asm_x64.cc'
+$stackItem = '<ClCompile Include="' + $stack + '" />'
+$masmStack = '..\..\v8\src\heap\base\asm\x64\push_registers_masm.asm'
+if (-not $v8Text.Contains($stackItem) -or -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $v8) $masmStack))) { throw 'Upstream V8 stack scanner layout changed' }
+$v8Text = $v8Text.Replace($stackItem, @'
+<ClCompile Include="..\..\v8\src\heap\base\asm\x64\push_registers_asm_x64.cc" Condition="'$(Platform)' != 'x64'" />
+    <MASM Include="..\..\v8\src\heap\base\asm\x64\push_registers_masm.asm" Condition="'$(Platform)' == 'x64'" />
+'@)
+foreach ($extension in @{ ExtensionSettings = 'props'; ExtensionTargets = 'targets' }.GetEnumerator()) {
+    $label = '<ImportGroup Label="' + $extension.Key + '">'
+    if (-not $v8Text.Contains($label)) { throw "Upstream V8 project import group changed: $($extension.Key)" }
+    $import = '<Import Project="$(VCTargetsPath)\BuildCustomizations\masm.' + $extension.Value + '" Condition="&apos;$(Platform)&apos; == &apos;x64&apos;" />'
+    $v8Text = $v8Text.Replace($label, "$label`n    $import")
+}
+[IO.File]::WriteAllText($v8, $v8Text)
+
 # Supply libwebp's generated Windows config, which upstream does not track.
 $webp = Join-Path $root 'third_party/libwebp/src/src/webp/config.h'
 if (-not (Test-Path -LiteralPath $webp)) {
@@ -104,6 +124,11 @@ foreach ($m in $absent) {
 # Explicitly build those targets before the DLL and omit the old GUI sample and MiniElectron.
 $targets = 'skia;blink\chromium;util\icu;util\harfbuzz;util\util;util\openssl;v8\v8_1;v8\v8_2;v8\v8_3;v8\v8_gen_x64_1;v8\v8_gen_x64_2;v8\v8_gen_x64_3;v8\v8_gin;blink\gen_1;blink\mb_platform;blink\miniblink132;maindll'
 & $msbuild $solution "/t:$targets" /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:WindowsTargetPlatformVersion=10.0 "/p:LLVMInstallDir=$llvm" "/p:LLVMToolsVersion=$llvmVersion" "/p:JisuNasmRules=$rules" "/p:NasmPath=$nasmDir" /m /v:minimal "/bl:$logs/build.binlog" "/flp:logfile=$logs/build-errors.log;errorsonly"
-if ($LASTEXITCODE -ne 0) { throw "MiniBlink MSBuild failed: $LASTEXITCODE" }
+$buildExit = $LASTEXITCODE
+if ($buildExit -ne 0) {
+    $summary = Join-Path $logs 'build-errors.log'
+    if (Test-Path -LiteralPath $summary) { Get-Content -LiteralPath $summary -Tail 30 }
+    throw "MiniBlink MSBuild failed: $buildExit"
+}
 $dll = Get-Item -LiteralPath (Join-Path $root 'out/win_Release_x64/mb132_x64.dll')
 [ordered]@{ source = (git -C $root rev-parse HEAD); ci_commit = $env:GITHUB_SHA; build_path = $dll.FullName; file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dll.DirectoryName 'source-build.json')
