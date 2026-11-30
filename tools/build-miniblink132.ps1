@@ -1,0 +1,79 @@
+# Windows CI entrypoint for the pinned MiniBlink 132 x64 DLL, not the MiniElectron executable.
+param(
+    [Parameter(Mandatory)][string]$Source,
+    [Parameter(Mandatory)][string]$NasmRules,
+    [Parameter(Mandatory)][string]$LogDirectory
+)
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath $Source).Path
+$rules = (Resolve-Path -LiteralPath $NasmRules).Path
+$logs = (New-Item -ItemType Directory -Path $LogDirectory -Force).FullName
+$solution = Join-Path $root 'build/miniblink132.sln'
+$vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+$vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath | Select-Object -First 1
+if (-not $vs) { throw 'MSBuild not found' }
+$msbuild = Join-Path $vs 'MSBuild/Current/Bin/amd64/MSBuild.exe'
+$llvm = @((Join-Path $vs 'VC/Tools/Llvm/x64'), (Join-Path $env:ProgramFiles 'LLVM')) | Where-Object { Test-Path (Join-Path $_ 'bin/clang-cl.exe') } | Select-Object -First 1
+if (-not $llvm) { throw 'ClangCL not found' }
+$nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+if (-not $nasm) {
+    choco install nasm -y --no-progress
+    if ($LASTEXITCODE -ne 0) { throw 'NASM install failed' }
+    $nasm = @((Join-Path $env:ProgramFiles 'NASM/nasm.exe'), (Join-Path ${env:ProgramFiles(x86)} 'NASM/nasm.exe')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+}
+if (-not $nasm) { throw 'NASM not found' }
+$nasmDir = Split-Path -Parent $nasm
+
+# The upstream project points at a VS2015-era system path. Use the pinned rules in the job workspace instead.
+$util = Join-Path $root 'build/util/util.vcxproj'
+$xml = [IO.File]::ReadAllText($util)
+foreach ($ext in 'props','targets') {
+    $old = '$(ProgramFiles) (x86)\MSBuild\Microsoft.Cpp\v4.0\V140\BuildCustomizations\nasm.' + $ext
+    if (-not $xml.Contains($old)) { throw "Upstream NASM import changed: $ext" }
+    $xml = $xml.Replace($old, '$(JisuNasmRules)\nasm.' + $ext)
+}
+[IO.File]::WriteAllText($util,$xml)
+
+# Supply libwebp's generated Windows config, which upstream does not track.
+$webp = Join-Path $root 'third_party/libwebp/src/src/webp/config.h'
+if (-not (Test-Path -LiteralPath $webp)) {
+    [IO.File]::WriteAllText($webp, @'
+#ifndef WEBP_CONFIG_H_
+#define WEBP_CONFIG_H_
+#define HAVE_BUILTIN_BSWAP16 1
+#define HAVE_BUILTIN_BSWAP32 1
+#define HAVE_BUILTIN_BSWAP64 1
+#define HAVE_INTTYPES_H 1
+#define HAVE_MEMORY_H 1
+#define HAVE_STDINT_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_STRING_H 1
+#define HAVE_SYS_STAT_H 1
+#define HAVE_SYS_TYPES_H 1
+#define STDC_HEADERS 1
+#define WEBP_HAVE_JPEG 1
+#define WEBP_HAVE_PNG 1
+#endif
+'@)
+}
+
+# Strip references to project files absent from upstream before MSBuild reads the solution.
+# They are unrelated to the DLL (e.g. the sample WebDriver executable), not skipped compilation errors.
+$sln = [IO.File]::ReadAllText($solution)
+$absent = @([regex]::Matches($sln, '(?m)^Project\("[^"\r\n]+"\) = "[^"]+", "([^"\r\n]+\.vcxproj)", "(\{[^}]+\})"\r?$') | Where-Object {
+    -not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $solution) $_.Groups[1].Value))
+})
+foreach ($m in $absent) {
+    $id = [regex]::Escape($m.Groups[2].Value)
+    $sln = [regex]::Replace($sln, '(?ms)^' + [regex]::Escape($m.Value.TrimEnd("`r")) + '\r?\n.*?^EndProject\r?\n','')
+    $sln = [regex]::Replace($sln, '(?m)^\s*' + $id + '[^\r\n]*\r?\n','')
+}
+[IO.File]::WriteAllText($solution,$sln)
+
+# MSBuild uses linker paths rather than project references for several of these libraries.
+# Explicitly build those targets before the DLL and omit the old GUI sample and MiniElectron.
+$targets = 'skia;blink\chromium;util\icu;util\harfbuzz;util\util;util\openssl;v8\v8_1;v8\v8_2;v8\v8_3;v8\v8_gen_x64_1;v8\v8_gen_x64_2;v8\v8_gen_x64_3;v8\v8_gin;blink\gen_1;blink\mb_platform;blink\miniblink132;maindll'
+& $msbuild $solution "/t:$targets" /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:WindowsTargetPlatformVersion=10.0 "/p:LLVMInstallDir=$llvm" "/p:JisuNasmRules=$rules" "/p:NasmPath=$nasmDir" /m /v:minimal "/bl:$logs/build.binlog" "/flp:logfile=$logs/build-errors.log;errorsonly"
+if ($LASTEXITCODE -ne 0) { throw "MiniBlink MSBuild failed: $LASTEXITCODE" }
+$dll = Get-Item -LiteralPath (Join-Path $root 'out/win_Release_x64/mb132_x64.dll')
+[ordered]@{ source = (git -C $root rev-parse HEAD); file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logs 'source-build.json')

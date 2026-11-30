@@ -1,0 +1,46 @@
+name: MiniBlink 132 Windows source build
+
+on:
+  push:
+    branches: [miniblink132-build]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check out MiniBlink 132 source
+        uses: actions/checkout@v7
+        with:
+          repository: weolar/miniblink132
+          ref: 191f82c33fc0ff9ddaeedab90e6406a54a8e76c6
+          path: mb132
+          persist-credentials: false
+      - name: Get the NASM build rules
+        uses: actions/checkout@v7
+        with:
+          repository: ShiftMediaProject/VSNASM
+          ref: 17e29635060397a4a4a6bee578fd3ba089939e88
+          path: vsnasm
+          persist-credentials: false
+      - name: Build the Windows DLL from source
+        shell: pwsh
+        run: ./tools/build-miniblink132.ps1 -Source ./mb132 -NasmRules ./vsnasm -LogDirectory "$env:RUNNER_TEMP/mb132-logs"
+      - name: Upload the experimental DLL
+        uses: actions/upload-artifact@v7
+        with:
+          name: miniblink132-windows-x64
+          path: mb132/out/win_Release_x64/mb132_x64.dll
+          if-no-files-found: error
+      - name: Upload Windows source build logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: miniblink132-windows-x64-logs
+          path: ${{ runner.temp }}/mb132-logs/
+          if-no-files-found: warn
