@@ -15,6 +15,8 @@ if (-not $vs) { throw 'MSBuild not found' }
 $msbuild = Join-Path $vs 'MSBuild/Current/Bin/amd64/MSBuild.exe'
 $llvm = @((Join-Path $vs 'VC/Tools/Llvm/x64'), (Join-Path $env:ProgramFiles 'LLVM')) | Where-Object { Test-Path (Join-Path $_ 'bin/clang-cl.exe') } | Select-Object -First 1
 if (-not $llvm) { throw 'ClangCL not found' }
+$llvmVersion = Get-ChildItem -LiteralPath (Join-Path $llvm 'lib/clang') -Directory | Where-Object { $_.Name -match '^\d+(\.\d+)*$' } | Sort-Object { [version]($_.Name -replace '^(\d+)$','$1.0') } -Descending | Select-Object -First 1 -ExpandProperty Name
+if (-not $llvmVersion) { throw "Clang resource directory not found under $llvm" }
 $nasm = Get-Command nasm.exe -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
 if (-not $nasm) {
     choco install nasm -y --no-progress
@@ -73,7 +75,7 @@ foreach ($m in $absent) {
 # MSBuild uses linker paths rather than project references for several of these libraries.
 # Explicitly build those targets before the DLL and omit the old GUI sample and MiniElectron.
 $targets = 'skia;blink\chromium;util\icu;util\harfbuzz;util\util;util\openssl;v8\v8_1;v8\v8_2;v8\v8_3;v8\v8_gen_x64_1;v8\v8_gen_x64_2;v8\v8_gen_x64_3;v8\v8_gin;blink\gen_1;blink\mb_platform;blink\miniblink132;maindll'
-& $msbuild $solution "/t:$targets" /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:WindowsTargetPlatformVersion=10.0 "/p:LLVMInstallDir=$llvm" "/p:JisuNasmRules=$rules" "/p:NasmPath=$nasmDir" /m /v:minimal "/bl:$logs/build.binlog" "/flp:logfile=$logs/build-errors.log;errorsonly"
+& $msbuild $solution "/t:$targets" /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:WindowsTargetPlatformVersion=10.0 "/p:LLVMInstallDir=$llvm" "/p:LLVMToolsVersion=$llvmVersion" "/p:JisuNasmRules=$rules" "/p:NasmPath=$nasmDir" /m /v:minimal "/bl:$logs/build.binlog" "/flp:logfile=$logs/build-errors.log;errorsonly"
 if ($LASTEXITCODE -ne 0) { throw "MiniBlink MSBuild failed: $LASTEXITCODE" }
 $dll = Get-Item -LiteralPath (Join-Path $root 'out/win_Release_x64/mb132_x64.dll')
 [ordered]@{ source = (git -C $root rev-parse HEAD); file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logs 'source-build.json')
