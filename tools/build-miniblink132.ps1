@@ -36,6 +36,26 @@ foreach ($ext in 'props','targets') {
 }
 [IO.File]::WriteAllText($util,$xml)
 
+# LLVM 19/20's Windows intrin.h declares _xend, conflicting with rtmintrin.h.
+# This Skia target-selection header needs SSE/AVX intrinsics, not RTM.
+$skOpts = Join-Path $root 'third_party/skia/src/opts/SkOpts_SetTarget.h'
+$skText = [IO.File]::ReadAllText($skOpts)
+$include = '#include <immintrin.h>'
+if (($skText.Split("`n") | Where-Object { $_.Trim() -eq $include } | Measure-Object).Count -ne 1) { throw 'Upstream Skia intrinsic include changed' }
+$skText = $skText.Replace($include, @'
+#if __clang_major__ == 19 || __clang_major__ == 20
+#pragma push_macro("__RTMINTRIN_H")
+#ifndef __RTMINTRIN_H
+#define __RTMINTRIN_H
+#endif
+#endif
+#include <immintrin.h>
+#if __clang_major__ == 19 || __clang_major__ == 20
+#pragma pop_macro("__RTMINTRIN_H")
+#endif
+'@)
+[IO.File]::WriteAllText($skOpts,$skText)
+
 # Supply libwebp's generated Windows config, which upstream does not track.
 $webp = Join-Path $root 'third_party/libwebp/src/src/webp/config.h'
 if (-not (Test-Path -LiteralPath $webp)) {
@@ -78,4 +98,4 @@ $targets = 'skia;blink\chromium;util\icu;util\harfbuzz;util\util;util\openssl;v8
 & $msbuild $solution "/t:$targets" /p:Configuration=Release /p:Platform=x64 /p:PreferredToolArchitecture=x64 /p:WindowsTargetPlatformVersion=10.0 "/p:LLVMInstallDir=$llvm" "/p:LLVMToolsVersion=$llvmVersion" "/p:JisuNasmRules=$rules" "/p:NasmPath=$nasmDir" /m /v:minimal "/bl:$logs/build.binlog" "/flp:logfile=$logs/build-errors.log;errorsonly"
 if ($LASTEXITCODE -ne 0) { throw "MiniBlink MSBuild failed: $LASTEXITCODE" }
 $dll = Get-Item -LiteralPath (Join-Path $root 'out/win_Release_x64/mb132_x64.dll')
-[ordered]@{ source = (git -C $root rev-parse HEAD); file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $logs 'source-build.json')
+[ordered]@{ source = (git -C $root rev-parse HEAD); ci_commit = $env:GITHUB_SHA; build_path = $dll.FullName; file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dll.DirectoryName 'source-build.json')
