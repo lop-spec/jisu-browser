@@ -56,6 +56,14 @@ $skText = $skText.Replace($include, @'
 '@)
 [IO.File]::WriteAllText($skOpts,$skText)
 
+# This header declares std::optional<std::string> and needs the complete type.
+$dwrite = Join-Path $root 'ui/gfx/win/direct_write.h'
+$dwriteText = [IO.File]::ReadAllText($dwrite)
+if (-not $dwriteText.Contains('#include <string_view>')) { throw 'Upstream DirectWrite includes changed' }
+if (-not $dwriteText.Contains('#include <string>')) {
+    [IO.File]::WriteAllText($dwrite, $dwriteText.Replace('#include <string_view>', "#include <string>`n#include <string_view>"))
+}
+
 # Supply libwebp's generated Windows config, which upstream does not track.
 $webp = Join-Path $root 'third_party/libwebp/src/src/webp/config.h'
 if (-not (Test-Path -LiteralPath $webp)) {

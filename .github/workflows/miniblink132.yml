@@ -39,6 +39,24 @@ jobs:
             mb132/out/win_Release_x64/mb132_x64.dll
             mb132/out/win_Release_x64/source-build.json
           if-no-files-found: error
+      - name: Verify storage across a process restart
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vcvars = & $vswhere -latest -products '*' -find 'VC/Auxiliary/Build/vcvars64.bat' | Select-Object -First 1
+          if (-not $vcvars) { throw 'MSVC environment script not found' }
+          $root = (Get-Location).Path
+          $probe = Join-Path $env:RUNNER_TEMP 'miniblink-storage-probe.exe'
+          $obj = [IO.Path]::ChangeExtension($probe, '.obj')
+          $compile = 'call "{0}" >nul && cl /nologo /std:c++20 /utf-8 /EHsc /I"{1}\mb132" "{1}\tests\miniblink-storage-probe.cpp" /Fo"{2}" /Fe"{3}"' -f $vcvars, $root, $obj, $probe
+          Set-Content -LiteralPath "$env:RUNNER_TEMP\build-mb-storage.cmd" -Value $compile -Encoding ascii
+          cmd.exe /d /c call "$env:RUNNER_TEMP\build-mb-storage.cmd"
+          if ($LASTEXITCODE -ne 0) { throw 'MiniBlink storage probe failed to compile' }
+          $dll = (Resolve-Path 'mb132/out/win_Release_x64/mb132_x64.dll').Path
+          $fixture = (Resolve-Path 'tests/miniblink-storage-test.mjs').Path
+          $command = 'node.exe "{0}" "{1}" "{2}"' -f $fixture, $probe, $dll
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./tools/run-on-hidden-desktop.ps1 -CommandLine $command -TimeoutSeconds 120 -OutputFile "$env:RUNNER_TEMP/mb132-logs/storage-test.log"
+          exit $LASTEXITCODE
       - name: Upload Windows source build logs
         if: always()
         uses: actions/upload-artifact@v7
