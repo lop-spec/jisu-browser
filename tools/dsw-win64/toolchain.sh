@@ -76,7 +76,7 @@ if ! test -f "$sdk/.complete"; then
   fi
   tar -xzf "$f" --strip-components=1 --wildcards '*/xwin'
   install -m755 xwin "$prefix/bin/xwin"
-  "$prefix/bin/xwin" --accept-license --arch x86_64 --crt-version 14.44 --sdk-version 10.0.26100 \
+  "$prefix/bin/xwin" --accept-license --arch x86_64 --crt-version 14.44.17.14 --sdk-version 10.0.26100 \
     --cache-dir "$cache/xwin-0.10.0/packages" --timeout 150 splat --output "$sdk"
   test -d "$sdk/sdk/include/um" && test -d "$sdk/crt/include"
   touch "$sdk/.complete"
