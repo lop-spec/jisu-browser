@@ -15,12 +15,13 @@ const html = run => `<!doctype html><meta charset="utf-8"><title>Jisu memory fix
 const c=document.querySelector('canvas').getContext('2d');
 for(let i=0;i<190;i++){c.fillStyle='hsl('+i*3+',60%,50%)';c.fillRect(i*4,160-(i*17%152),3,i*17%152);}
 document.querySelector('main').getBoundingClientRect();
-requestAnimationFrame(()=>requestAnimationFrame(()=>fetch('/ready?run=${run}&size='+innerWidth+'x'+innerHeight+'&dpr='+devicePixelRatio,{cache:'no-store'})));
+fetch('/ready?run=${run}&size='+innerWidth+'x'+innerHeight+'&dpr='+devicePixelRatio,{cache:'no-store'});
 </script>`;
 const server = createServer((req, res) => {
   const u = new URL(req.url, 'http://127.0.0.1');
   if (u.pathname === '/write') {
     const run = JSON.parse(readFileSync(join(dir, 'run.json'), 'utf8'));
+    console.log(`Loaded fixture for run ${run}`);
     res.writeHead(200, {'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}).end(html(run));
   } else if (u.pathname === '/ready' && /^\d+$/.test(u.searchParams.get('run') ?? '')) {
     record(`ready-${u.searchParams.get('run')}.json`, {size:u.searchParams.get('size'), dpr:u.searchParams.get('dpr')});

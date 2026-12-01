@@ -35,10 +35,13 @@ function Sample($process, $profile) {
     }
   } while ($ids.Count -ne $previous)
   $processes = @(Get-Process -Id @($ids | ForEach-Object { $_ }) -ErrorAction SilentlyContinue)
+  $resident = @(Get-CimInstance Win32_PerfRawData_PerfProc_Process -Property IDProcess, WorkingSetPrivate | Where-Object { $ids.Contains($_.IDProcess) })
+  if ($resident.Count -ne $processes.Count) { throw 'Process group changed during the memory sample' }
   if ($process.HasExited) { throw 'Browser exited while sampling' }
   [pscustomobject]@{
     count = $processes.Count
     private_mib = [Math]::Round((($processes | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB), 1)
+    resident_private_mib = [Math]::Round((($resident | Measure-Object WorkingSetPrivate -Sum).Sum / 1MB), 1)
     working_set_mib = [Math]::Round((($processes | Measure-Object WorkingSet64 -Sum).Sum / 1MB), 1)
     processes = @($processes | ForEach-Object { '{0}:{1}' -f $_.ProcessName,$_.Id })
   }
@@ -74,7 +77,7 @@ try {
       }
       $rows += [pscustomobject]@{
         engine = $engine; run = $run; viewport = $page.size; dpr = $page.dpr
-        private_mib = Get-Median $samples.private_mib; working_set_mib = Get-Median $samples.working_set_mib
+        private_mib = Get-Median $samples.private_mib; resident_private_mib = Get-Median $samples.resident_private_mib; working_set_mib = Get-Median $samples.working_set_mib
         count = Get-Median $samples.count; samples = $samples
       }
       $rows[-1] | Select-Object engine,run,viewport,private_mib,working_set_mib,count | Format-Table | Out-Host
@@ -87,7 +90,7 @@ try {
   }
   $summary = foreach ($engine in 'WebView2','MiniBlink') {
     $group = @($rows | Where-Object {$_.engine -eq $engine})
-    [ordered]@{ engine = $engine; private_mib = Get-Median $group.private_mib; working_set_mib = Get-Median $group.working_set_mib; count = Get-Median $group.count }
+    [ordered]@{ engine = $engine; private_mib = Get-Median $group.private_mib; resident_private_mib = Get-Median $group.resident_private_mib; working_set_mib = Get-Median $group.working_set_mib; count = Get-Median $group.count }
   }
   [ordered]@{ window = '1024x768'; profile = 'fresh on every run'; workload = 'single local DOM/canvas page'; summary = @($summary); runs = $rows } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $Output 'memory.json') -Encoding utf8
