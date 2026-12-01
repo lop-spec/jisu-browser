@@ -177,7 +177,8 @@ def package(build, output, tools):
     if not all(x in headers for x in ('IMAGE_FILE_MACHINE_AMD64', 'IMAGE_FILE_DLL', 'Name: mbInit', 'Name: mbLoadURL')):
         raise SystemExit('Wrong DLL architecture or missing MiniBlink exports')
     output.mkdir(parents=True, exist_ok=True)
-    receipt = dict(BASE, source_patch_sha256=hashlib.sha256(SOURCE_PATCH.read_bytes()).hexdigest(),
+    revision = subprocess.check_output(['git', '-C', str(HERE), 'rev-parse', 'HEAD'], text=True).strip()
+    receipt = dict(BASE, build_commit=revision, source_patch_sha256=hashlib.sha256(SOURCE_PATCH.read_bytes()).hexdigest(),
                    build_path=str(source), file=source.name, bytes=source.stat().st_size,
                    sha256=hashlib.file_digest(source.open('rb'), 'sha256').hexdigest(),
                    builder='modelscope-dsw', scope='MiniBlink kernel, not installed Jisu browser')

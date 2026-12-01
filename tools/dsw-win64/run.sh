@@ -35,13 +35,37 @@ start)
   nohup bash "$script" build >> "$out/launch.log" 2>&1 </dev/null &
   printf 'Build requested (PID %s). Log: %s/build.log\n' "$!" "$out"
   exit 0;;
-prepare|build);;
+prepare|build|_synced);;
 *) echo 'usage: bash build-jisu.sh [start|status|check|prepare|build]' >&2; exit 2;;
 esac
-exec 9>"$work/build.lock"
-flock -n 9 || { echo 'A build already owns this workspace'; exit 0; }
+# Keep the same lock across the fetch, checkout, and re-exec of the updated script.
+if [[ $mode != _synced ]]; then exec 9>>"$work/build.lock"; fi
+flock -n 9 || { echo 'A build already owns this workspace'; exit 1; }
 exec >> "$out/build.log" 2>&1
 trap 'rc=$?; if ((rc)); then state "failed ($rc): $stage"; fi' EXIT
+repo=$(cd -- "$here/../.." && pwd)
+if [[ $mode == build ]]; then
+  stage=sync-main
+  state "$stage"
+  printf '\n%s: fetching origin/main\n' "$(date -Iseconds)"
+  if ! git -C "$repo" diff --quiet HEAD --; then
+    echo 'Build checkout has tracked changes; leaving them untouched.' >&2
+    exit 1
+  fi
+  if ! timeout 90 git -C "$repo" -c credential.helper= -c http.version=HTTP/1.1 \
+      fetch --no-tags --no-recurse-submodules origin refs/heads/main; then
+    echo 'Could not fetch origin/main; no build was started.' >&2
+    exit 1
+  fi
+  revision=$(git -C "$repo" rev-parse --verify 'FETCH_HEAD^{commit}')
+  if ! git -C "$repo" merge-base --is-ancestor HEAD "$revision"; then
+    echo 'Build checkout cannot fast-forward to origin/main; leaving it untouched.' >&2
+    exit 1
+  fi
+  git -C "$repo" checkout --detach "$revision"
+  printf 'Building Jisu commit %s\n' "$revision"
+  exec bash "$script" _synced
+fi
 stage=source
 printf '\n%s: %s\n' "$(date -Iseconds)" "$stage"
 state "$stage"

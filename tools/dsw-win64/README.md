@@ -6,11 +6,11 @@
 bash /mnt/workspace/dsw-build/build-jisu.sh
 ```
 
-这会在后台开始或续编，不占用终端。首次部署入口时，在持久盘执行一次 `ln -s src/jisu-win64/jisu-browser/tools/dsw-win64/run.sh /mnt/workspace/dsw-build/build-jisu.sh`。
+这会在后台开始或续编，不占用终端。首次部署时，把持久盘上的极速主仓 `origin` 指向 `https://github.com/lop-spec/jisu-browser.git`，并执行一次 `ln -s src/jisu-win64/jisu-browser/tools/dsw-win64/run.sh /mnt/workspace/dsw-build/build-jisu.sh`。后续在工作站把改动推到 `main` 即可，不必再往魔搭手传代码。拉取失败会停在 `sync-main`，不会用旧代码冒充新版。
 
 | 命令参数 | 用途 |
 |---|---|
-| 不加参数 | 开始或续编；持久盘齐全时不下载源码或工具 |
+| 不加参数 | 拉取极速主仓 `origin/main` 的增量，然后开始或续编；已经备好的 MiniBlink 源码和工具不重下 |
 | `check` | 检查持久盘是否齐全，不联网 |
 | `status` | 看当前步骤、编译进度和日志尾部 |
 | `prepare` | 只补齐缺少的源码和工具，不编译 |
