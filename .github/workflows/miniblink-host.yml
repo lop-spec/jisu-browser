@@ -1,0 +1,59 @@
+name: MiniBlink native host integration
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/miniblink-host.yml'
+      - 'src/miniblink_engine.*'
+      - 'tests/miniblink-host.cpp'
+      - 'tests/miniblink-storage-test.mjs'
+      - 'tools/build-miniblink-host.ps1'
+      - 'tools/run-on-hidden-desktop.ps1'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: weolar/miniblink132
+          ref: 191f82c33fc0ff9ddaeedab90e6406a54a8e76c6
+          sparse-checkout: |
+            mbvip/core/mb.h
+            LICENSE
+          sparse-checkout-cone-mode: false
+          path: mb132
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46390998676
+          name: miniblink132-windows-x64
+          path: mb132-artifact
+      - name: Build the native embedded host
+        shell: pwsh
+        run: ./tools/build-miniblink-host.ps1 -EngineSource ./mb132 -EngineArtifact ./mb132-artifact -Destination ./dist-mbhost
+      - name: Verify native embedding and storage on an isolated desktop
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'dist-mbhost/jisu-miniblink-host.exe').Path
+          $dll = (Resolve-Path 'dist-mbhost/mb132_x64.dll').Path
+          $fixture = (Resolve-Path 'tests/miniblink-storage-test.mjs').Path
+          $command = 'node.exe "{0}" "{1}" "{2}"' -f $fixture,$exe,$dll
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./tools/run-on-hidden-desktop.ps1 -CommandLine $command -TimeoutSeconds 120 -OutputFile "$env:RUNNER_TEMP/embedded-storage.log"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: jisu-miniblink-host-win-x64-${{ github.sha }}
+          path: |
+            dist-mbhost/
+            ${{ runner.temp }}/embedded-storage.log
+          if-no-files-found: error
