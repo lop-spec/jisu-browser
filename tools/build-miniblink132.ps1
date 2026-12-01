@@ -9,6 +9,9 @@ $root = (Resolve-Path -LiteralPath $Source).Path
 $rules = (Resolve-Path -LiteralPath $NasmRules).Path
 $logs = (New-Item -ItemType Directory -Path $LogDirectory -Force).FullName
 $solution = Join-Path $root 'build/miniblink132.sln'
+$sourcePatch = Join-Path $PSScriptRoot 'miniblink-patches/0001-script-frame-lifetime.patch'
+& git -C $root apply $sourcePatch
+if ($LASTEXITCODE -ne 0) { throw 'MiniBlink script frame patch could not be applied' }
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
 $vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath | Select-Object -First 1
 if (-not $vs) { throw 'MSBuild not found' }
@@ -131,4 +134,4 @@ if ($buildExit -ne 0) {
     throw "MiniBlink MSBuild failed: $buildExit"
 }
 $dll = Get-Item -LiteralPath (Join-Path $root 'out/win_Release_x64/mb132_x64.dll')
-[ordered]@{ source = (git -C $root rev-parse HEAD); ci_commit = $env:GITHUB_SHA; build_path = $dll.FullName; file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dll.DirectoryName 'source-build.json')
+[ordered]@{ source = (git -C $root rev-parse HEAD); source_patch_sha256 = (Get-FileHash -LiteralPath $sourcePatch).Hash; ci_commit = $env:GITHUB_SHA; build_path = $dll.FullName; file = $dll.Name; bytes = $dll.Length; sha256 = (Get-FileHash -LiteralPath $dll.FullName).Hash } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dll.DirectoryName 'source-build.json')

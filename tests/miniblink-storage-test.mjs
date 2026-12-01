@@ -16,7 +16,9 @@ const observations = new Map();
 const server = createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const phase = url.pathname.slice(1);
-  if (phase === 'write' || phase === 'read') {
+  if (phase === 'start/write' || phase === 'start/read') {
+    res.writeHead(302, { Location: `/${phase.slice('start/'.length)}`, 'Cache-Control': 'no-store' }).end();
+  } else if (phase === 'write' || phase === 'read') {
     const cookie = (req.headers.cookie ?? '').split(/;\s*/).includes(`jisu_fixture=${token}`);
     observations.set(phase, { cookie });
     const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
@@ -29,6 +31,7 @@ const server = createServer((req, res) => {
         ${phase === 'write' ? "localStorage.setItem('jisu_fixture', value);" : ''}
         storage = localStorage.getItem('jisu_fixture') === value;
       } catch {}
+      document.documentElement.dataset.fixtureReady = 'storage-fixture-ready';
       fetch('/result/${phase}?storage=' + Number(storage), { cache: 'no-store' });
     </script>`);
   } else if (phase === 'result/write' || phase === 'result/read') {

@@ -1,2 +1,3 @@
 * text=auto
 *.ps1 text eol=crlf
+tools/miniblink-patches/*.patch text eol=lf whitespace=-blank-at-eol

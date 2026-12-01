@@ -1,0 +1,69 @@
+diff --git a/content/browser/MbWebview.cpp b/content/browser/MbWebview.cpp
+--- a/content/browser/MbWebview.cpp
++++ b/content/browser/MbWebview.cpp
+@@ -1959,6 +1959,13 @@
+         frame = m_renderWidgetHostImpl->m_mainFrame;
+     }
+ 
++    // Navigation may detach the frame while a script is queued.
++    if (!frame)
++        return nullptr;
++    auto* localFrame = blink::To<blink::WebLocalFrameImpl>(frame)->GetFrame();
++    if (!localFrame || !localFrame->IsAttached() || localFrame->IsProvisional())
++        return nullptr;
++
+     if (base::StartsWith(*codeStr, "javascript:", base::CompareCase::INSENSITIVE_ASCII))
+         //scriptString->Remove(0, sizeof("javascript:") - 1);
+         codeStr->erase(codeStr->end() - (sizeof("javascript:") - 1));
+@@ -1976,10 +1983,14 @@
+     v8::Local<v8::Value> result;
+     if (0 == worldId) {
+         context = frame->MainWorldScriptContext();
++        if (context.IsEmpty())
++            return nullptr;
+         v8::Context::Scope contextScope(context);
+         result = frame->ExecuteScriptAndReturnValue(code);
+     } else {
+         context = frame->GetScriptContextFromWorldId(isolate, worldId);
++        if (context.IsEmpty())
++            return nullptr;
+         v8::Context::Scope contextScope(context);
+         result = frame->ExecuteScriptInIsolatedWorldAndReturnValue(worldId, code, blink::BackForwardCacheAware::kAllow);
+     }
+@@ -1991,9 +2002,11 @@
+ static void callRunJsCallbackOnUiThread(mbWebView webviewHandle, void* param, mbRunJsCallback callback, void* es, mb::MbJsValue* mbVal)
+ {
+     MbWebView* webview = (MbWebView*)common::LiveIdDetect::getMbWebviewIds()->getPtr(webviewHandle);
++    // A canceled script has no value. Zero already means undefined to the C API.
+     if (webview)
+-        callback(webviewHandle, param, es, mbVal->getId());
+-    mbVal->deref();
++        callback(webviewHandle, param, es, mbVal ? mbVal->getId() : 0);
++    if (mbVal)
++        mbVal->deref();
+ 
+     freeTempCharStrings();
+ }
+diff --git a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+--- a/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_local_frame_impl.cc
+@@ -1152,8 +1152,7 @@
+ v8::Local<v8::Context> WebLocalFrameImpl::MainWorldScriptContext() const
+ {
+     ScriptState* script_state = ToScriptStateForMainWorld(GetFrame());
+-    DCHECK(script_state);
+-    return script_state->GetContext();
++    return script_state ? script_state->GetContext() : v8::Local<v8::Context>();
+ }
+ 
+ int32_t WebLocalFrameImpl::GetScriptContextWorldId(v8::Local<v8::Context> script_context) const
+@@ -1166,7 +1165,8 @@
+ v8::Local<v8::Context> WebLocalFrameImpl::GetScriptContextFromWorldId(v8::Isolate* isolate, int world_id) const
+ {
+     DOMWrapperWorld* world = DOMWrapperWorld::EnsureIsolatedWorld(isolate, world_id);
+-    return ToScriptState(GetFrame(), *world)->GetContext();
++    ScriptState* script_state = world ? ToScriptState(GetFrame(), *world) : nullptr;
++    return script_state ? script_state->GetContext() : v8::Local<v8::Context>();
+ }
+ 
+ v8::Local<v8::Object> WebLocalFrameImpl::GlobalProxy(v8::Isolate* isolate) const

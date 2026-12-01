@@ -14,6 +14,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 RECIPE = json.loads((HERE / 'recipe.json').read_text())
 BASE = RECIPE['baseline']
+SOURCE_PATCH = HERE.parent / 'miniblink-patches/0001-script-frame-lifetime.patch'
 
 
 def update(path, data):
@@ -23,6 +24,10 @@ def update(path, data):
 
 
 def patch(src):
+    # Keep the pinned checkout and Ninja cache for incremental builds.
+    command = ['git', '-C', str(src), 'apply']
+    if subprocess.run(command + ['--reverse', '--check', str(SOURCE_PATCH)], capture_output=True).returncode:
+        subprocess.run(command + [str(SOURCE_PATCH)], check=True)
     direct = src / 'ui/gfx/win/direct_write.h'
     skia = src / 'third_party/skia/src/opts/SkOpts_SetTarget.h'
     webp = src / 'third_party/libwebp/src/src/webp/config.h'
@@ -172,7 +177,8 @@ def package(build, output, tools):
     if not all(x in headers for x in ('IMAGE_FILE_MACHINE_AMD64', 'IMAGE_FILE_DLL', 'Name: mbInit', 'Name: mbLoadURL')):
         raise SystemExit('Wrong DLL architecture or missing MiniBlink exports')
     output.mkdir(parents=True, exist_ok=True)
-    receipt = dict(BASE, build_path=str(source), file=source.name, bytes=source.stat().st_size,
+    receipt = dict(BASE, source_patch_sha256=hashlib.sha256(SOURCE_PATCH.read_bytes()).hexdigest(),
+                   build_path=str(source), file=source.name, bytes=source.stat().st_size,
                    sha256=hashlib.file_digest(source.open('rb'), 'sha256').hexdigest(),
                    builder='modelscope-dsw', scope='MiniBlink kernel, not installed Jisu browser')
     out = output / 'miniblink132-windows-x64.zip'

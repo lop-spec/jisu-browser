@@ -11,8 +11,25 @@
 #include <string_view>
 
 namespace {
+struct ScriptCheck {
+  mbWebView view;
+  bool executed = false;
+};
 void MB_CALL_TYPE onUiTimer(mbWebView, void*) { mbExitMessageLoop(); }
 void MB_CALL_TYPE onBlinkBarrier(void*, void*) {}
+void MB_CALL_TYPE onScriptResult(mbWebView, void* param, mbJsExecState state, mbJsValue value) {
+  if (value && std::string_view(mbJsToString(state, value)) == "storage-fixture-ready")
+    static_cast<ScriptCheck*>(param)->executed = true;
+}
+void MB_CALL_TYPE checkPageScript(mbWebView, void* param) {
+  auto& check = *static_cast<ScriptCheck*>(param);
+  if (check.executed) return;
+  if (const auto frame = mbWebFrameGetMainFrame(check.view)) {
+    mbRunJs(check.view, frame, "return document.documentElement?.dataset.fixtureReady || '';", TRUE,
+            onScriptResult, &check, nullptr);
+  }
+  mbPostToUiThreadDelay(checkPageScript, &check, 100);
+}
 }
 
 int wmain(int argc, wchar_t** argv) {
@@ -37,7 +54,8 @@ int wmain(int argc, wchar_t** argv) {
   mbFillFuncPtr();
   if (!GetProcAddress(g_hMiniblinkMod, "mbInit") || !mbCreateWebWindow || !mbLoadURL || !mbShowWindow ||
       !mbRunMessageLoop || !mbExitMessageLoop || !mbSetCookieJarFullPath || !mbSetLocalStorageFullPath ||
-      !mbPerformCookieCommand || !mbCallBlinkThreadSync || !mbDestroyWebView || !mbPostToUiThreadDelay) {
+      !mbPerformCookieCommand || !mbCallBlinkThreadSync || !mbDestroyWebView || !mbPostToUiThreadDelay ||
+      !mbWebFrameGetMainFrame || !mbRunJs || !mbJsToString) {
     std::fputs("MiniBlink DLL is missing a required storage-test export\n", stderr);
     return 2;
   }
@@ -47,9 +65,11 @@ int wmain(int argc, wchar_t** argv) {
   if (!view) return 2;
   mbSetCookieJarFullPath(view, cookies.c_str());
   mbSetLocalStorageFullPath(view, storage.c_str());
-  const std::string url = "http://127.0.0.1:" + std::to_string(port) + (mode == L"write" ? "/write" : "/read");
+  const std::string url = "http://127.0.0.1:" + std::to_string(port) + (mode == L"write" ? "/start/write" : "/start/read");
   mbLoadURL(view, url.c_str());
   mbShowWindow(view, TRUE);
+  ScriptCheck check{view};
+  mbPostToUiThreadDelay(checkPageScript, &check, 100);
   // Let the normal message loop run, including MiniBlink's 1.5 s delayed localStorage write.
   // The fixture, not this timer or the process exit code, confirms page success.
   mbPostToUiThreadDelay(onUiTimer, nullptr, 10000);
@@ -60,5 +80,10 @@ int wmain(int argc, wchar_t** argv) {
     mbCallBlinkThreadSync(onBlinkBarrier, nullptr, nullptr);
   }
   mbDestroyWebView(view);
+  if (!check.executed) {
+    std::fputs("No script result from the page after navigation\n", stderr);
+    return 2;
+  }
+  std::puts("PASS: native script execution returned the expected value after navigation");
   return 0;
 }
