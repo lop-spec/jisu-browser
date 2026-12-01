@@ -4,7 +4,9 @@ C++20 + Win32 + 官方 WebView2 SDK。标签条、工具栏、书签栏用 Direc
 
 ## 构建
 
-只走 GitHub Actions（`.github/workflows/build.yml`，windows-latest + MSVC）。WebView2 SDK 从 nuget.org 下载并校验 SHA256，加载器静态链接，CRT 静态链接，不需要 VC++ 运行库和 WebView2Loader.dll。
+日常极速安装包走 GitHub Actions（`.github/workflows/build.yml`，windows-latest + MSVC）。WebView2 SDK 从 nuget.org 下载并校验 SHA256，加载器静态链接，CRT 静态链接，不需要 VC++ 运行库和 WebView2Loader.dll。
+
+MiniBlink 实验内核另有[魔搭构建入口](tools/dsw-win64/README.md)，不替换日常极速的安装与更新入口。
 
 产物 `jisu-browser-win-x64-<提交>`：`jisu-browser/`（`jisu-browser.exe` + `ntp/` + `jisu-media.exe` + `media/`，即完整运行包，整个目录放到任意位置即可运行）、`symbols/jisu-browser.pdb`、`SHA256SUMS.txt`、`ci-smoke.json`（CI 机器上的一次冒烟时间线）。
 

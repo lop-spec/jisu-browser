@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=${DSW_BUILD_ROOT:-/mnt/workspace/dsw-build}
+source "$root/build-env.sh"
+export LC_ALL=C GIT_TERMINAL_PROMPT=0
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+work=$root/cache/jisu-win64
+out=$root/out/jisu-win64
+sha=191f82c33fc0ff9ddaeedab90e6406a54a8e76c6
+tree=12a5a54cf0d98198e97ca29576c0b7fdaff1aec9
+src=$root/src/jisu-win64/miniblink132-$sha
+build=$work/build-$sha
+prefix=$root/toolchains/jisu-win64
+llvm=$prefix/llvm-19.1.7
+export LD_LIBRARY_PATH="$llvm/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+mkdir -p "$work" "$out"
+state() { printf '%s\t%s\n' "$(date -Iseconds)" "$1" > "$out/status.next"; mv "$out/status.next" "$out/status"; }
+case ${1:-status} in
+status)
+  if test -f "$out/status"; then cat "$out/status"; else printf 'not started\n'; fi
+  if test -f "$out/build.log"; then tail -8 "$out/build.log"; fi
+  if test -f "$out/source-fetch.log"; then tail -3 "$out/source-fetch.log"; fi
+  exit 0;;
+start)
+  nohup bash "$here/run.sh" build > "$out/launch.log" 2>&1 </dev/null &
+  printf 'Build requested (PID %s). Log: %s/build.log\n' "$!" "$out"
+  exit 0;;
+build);;
+*) echo 'usage: bash tools/dsw-win64/run.sh start|status|build' >&2; exit 2;;
+esac
+exec 9>"$work/build.lock"
+flock -n 9 || { echo 'A build already owns this workspace'; exit 0; }
+exec >> "$out/build.log" 2>&1
+trap 'rc=$?; if ((rc)); then state "failed ($rc): $stage"; fi' EXIT
+stage=source
+printf '\n%s: %s\n' "$(date -Iseconds)" "$stage"
+state "$stage"
+fetch_source() (
+  if test -f "$work/source-$sha.complete" && test -f "$src/mbvip/core/mb.h"; then return; fi
+  incoming=$work/source-$sha.incomplete
+  mkdir -p "$incoming" "$(dirname "$src")"
+  git init -q "$incoming"
+  remote=https://github.com/weolar/miniblink132.git
+  if ! git -C "$incoming" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    git -C "$incoming" -c credential.helper= -c http.version=HTTP/1.1 -c http.lowSpeedLimit=128 -c http.lowSpeedTime=90 fetch --no-tags --depth=1 "$remote" "$sha" || {
+      # Use the official snapshot if Git transport drops the pack. Recreate and
+      # compare the Git tree, including file modes, before accepting the snapshot.
+      staging=$work/verified-source-$sha
+      mkdir -p "$staging"
+      f=$work/miniblink132-$sha.tar.gz
+      if ! test -s "$f"; then
+        curl -fsSL --retry 2 --connect-timeout 10 --speed-time 90 --speed-limit 128 --max-time 3600 \
+          "https://codeload.github.com/weolar/miniblink132/tar.gz/$sha" -o "$f.part"
+        gzip -t "$f.part"
+        mv "$f.part" "$f"
+      fi
+      tar --extract --gzip --no-same-owner --file "$f" --directory "$staging" --strip-components=1
+      git init -q "$staging"
+      git -C "$staging" -c core.autocrlf=false -c core.filemode=true add -f -- .
+      test "$(git -C "$staging" write-tree)" = "$tree"
+      test ! -e "$src"
+      mv "$staging" "$src"
+      touch "$work/source-$sha.complete"
+      return
+    }
+  fi
+  git -C "$incoming" -c core.autocrlf=false checkout --detach "$sha"
+  test "$(git -C "$incoming" rev-parse 'HEAD^{tree}')" = "$tree"
+  test ! -e "$src"
+  mv "$incoming" "$src"
+  touch "$work/source-$sha.complete"
+)
+fetch_source >"$out/source-fetch.log" 2>&1 &
+source_pid=$!
+stage=toolchain
+state "$stage"
+bash "$here/toolchain.sh" "$root"
+stage=source
+state "$stage"
+wait "$source_pid"
+stage=generate
+state "$stage"
+python3 "$here/build.py" generate --source "$src" --build "$build" --tools "$llvm" \
+  --sdk "$prefix/msvc-sdk-26100" --nasm "$prefix/bin/nasm"
+stage=compile
+state "$stage"
+export NINJA_STATUS='[%f/%t] '
+threads=$(nproc)
+if read -r quota period < /sys/fs/cgroup/cpu.max 2>/dev/null && [[ $quota != max ]]; then
+  threads=$(( (quota+period-1)/period ))
+elif test -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us; then
+  quota=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us)
+  period=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us)
+  if ((quota>0)); then threads=$(( (quota+period-1)/period )); fi
+fi
+ninja -C "$build" -j "${DSW_JOBS:-$threads}"
+stage=package
+state "$stage"
+python3 "$here/build.py" package --build "$build" --tools "$llvm" --output "$out/$sha"
+state package-ready
