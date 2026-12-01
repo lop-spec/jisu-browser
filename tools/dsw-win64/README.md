@@ -1,14 +1,21 @@
 # 魔搭构建 MiniBlink Windows x64 内核
 
-在魔搭的 Linux 终端中用同一个入口启动、续编和查进度：
+魔搭实例启动后，在 Linux 终端执行一条命令：
 
 ```bash
-source /mnt/workspace/dsw-build/build-env.sh
-bash /mnt/workspace/dsw-build/src/jisu-win64/jisu-browser/tools/dsw-win64/run.sh start
-bash /mnt/workspace/dsw-build/src/jisu-win64/jisu-browser/tools/dsw-win64/run.sh status
+bash /mnt/workspace/dsw-build/build-jisu.sh
 ```
 
-`start` 不占用终端。实例停机后，重新开机再跑同一个命令；不删除缓存。`status` 显示当前步骤和日志尾部，进入编译后显示已完成的任务数。日志在 `out/jisu-win64/`。ZIP 与 `source-build.json` 在同目录下的内核提交子目录。
+这会在后台开始或续编，不占用终端。首次部署入口时，在持久盘执行一次 `ln -s src/jisu-win64/jisu-browser/tools/dsw-win64/run.sh /mnt/workspace/dsw-build/build-jisu.sh`。
+
+| 命令参数 | 用途 |
+|---|---|
+| 不加参数 | 开始或续编；持久盘齐全时不下载源码或工具 |
+| `check` | 检查持久盘是否齐全，不联网 |
+| `status` | 看当前步骤、编译进度和日志尾部 |
+| `prepare` | 只补齐缺少的源码和工具，不编译 |
+
+LLVM、Windows SDK/CRT、xwin、NASM 和 Ninja 都保存在 `toolchains/jisu-win64/`；Bash 和 Python 3 来自魔搭 Ubuntu 镜像。不要清理 `cache/jisu-win64/`，那里保留已下载的软件包和编译结果。日志在 `out/jisu-win64/`，ZIP 和 `source-build.json` 在该目录下的内核提交子目录。
 
 `recipe.json`、`compile.tsv`、`archive.tsv` 固定了成功的 [Windows 基线构建](https://github.com/lop-spec/jisu-browser/actions/runs/46390998676)所用的源文件、编译参数和链接顺序。升级 MiniBlink 源码时一起更新。通过哈希核对下载，工具链装进 `toolchains/jisu-win64/`，Ninja 中间产物留在 `cache/jisu-win64/`；不用每次下载和全量编译。
 

@@ -12,6 +12,41 @@ mkdir -p "$cache/llvm-19.1.7" "$cache/xwin-0.10.0" "$prefix/bin"
 export LD_LIBRARY_PATH="$llvm/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 bin=$llvm/usr/lib/llvm-19/bin
 
+check() {
+  local item missing=0
+  for item in "$bin"/{clang-cl,lld-link,llvm-lib,llvm-rc,llvm-ml,llvm-readobj} "$prefix/bin"/{nasm,ninja,xwin}; do
+    if ! test -x "$item"; then printf 'Missing tool: %s\n' "$item" >&2; missing=1; fi
+  done
+  for item in "$llvm/.complete" "$sdk/.complete" "$sdk/crt/include/vcruntime.h"; do
+    if ! test -f "$item"; then printf 'Missing toolchain file: %s\n' "$item" >&2; missing=1; fi
+  done
+  return "$missing"
+}
+if [[ ${2:-} == check ]]; then check; exit; fi
+
+install_ubuntu_tool() (
+  set -e
+  local name=$1 size=$2 hash=$3 file=$4 archive=${4##*/}
+  test -x "$prefix/bin/$name" && exit 0
+  mkdir -p "$cache/ubuntu-jammy"
+  cd "$cache/ubuntu-jammy"
+  if ! printf '%s  %s\n' "$hash" "$archive" | sha256sum -c --status 2>/dev/null; then
+    local url=https://archive.ubuntu.com/ubuntu/$file
+    if curl -fsSL --connect-timeout 8 --max-time 35 "$url" -o "$archive.direct" &&
+       test "$(stat -c %s "$archive.direct")" = "$size" &&
+       printf '%s  %s\n' "$hash" "$archive.direct" | sha256sum -c --status; then
+      mv "$archive.direct" "$archive"
+    else
+      python3 "$here/download.py" "$url" "$size" "$hash" "$archive"
+    fi
+  fi
+  dpkg-deb -x "$archive" "$name"
+  install -m755 "$name/usr/bin/$name" "$prefix/bin/$name"
+)
+# Versions and digests are from the signed Ubuntu Jammy package index.
+install_ubuntu_tool nasm 375168 3e2725cfcb308642e1de289e749ad3aad90266d1d6db7f9261ed45ce8f3d734d pool/universe/n/nasm/nasm_2.15.05-1_amd64.deb
+install_ubuntu_tool ninja 111368 ca8aae8ac7efad41d1f96a7e227653bd62b24e89cc7ddb18cec262f1869877b2 pool/universe/n/ninja-build/ninja-build_1.10.1-1_amd64.deb
+
 if ! test -f "$llvm/.complete"; then
   cd "$cache/llvm-19.1.7"
   while read -r size sha file; do
@@ -46,15 +81,4 @@ if ! test -f "$sdk/.complete"; then
   test -d "$sdk/sdk/include/um" && test -d "$sdk/crt/include"
   touch "$sdk/.complete"
 fi
-if ! test -x "$prefix/bin/nasm"; then
-  cd "$cache"
-  # apt-cache's authenticated Ubuntu index provides the URL, size and digest.
-  version=2.15.05-1
-  metadata=$(apt-cache show "nasm=$version")
-  size=$(awk '/^Size: / {print $2; exit}' <<< "$metadata")
-  sha=$(awk '/^SHA256: / {print $2; exit}' <<< "$metadata")
-  file=$(awk '/^Filename: / {print $2; exit}' <<< "$metadata")
-  python3 "$here/download.py" "https://archive.ubuntu.com/ubuntu/$file" "$size" "$sha" "${file##*/}"
-  dpkg-deb -x "${file##*/}" "$cache/nasm"
-  install -m755 "$cache/nasm/usr/bin/nasm" "$prefix/bin/nasm"
-fi
+check

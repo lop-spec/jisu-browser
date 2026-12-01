@@ -3,7 +3,9 @@ set -euo pipefail
 root=${DSW_BUILD_ROOT:-/mnt/workspace/dsw-build}
 source "$root/build-env.sh"
 export LC_ALL=C GIT_TERMINAL_PROMPT=0
-here=$(cd -- "$(dirname -- "$0")" && pwd)
+script=$(readlink -f -- "$0")
+here=$(dirname -- "$script")
+mode=${1:-start}
 work=$root/cache/jisu-win64
 out=$root/out/jisu-win64
 sha=191f82c33fc0ff9ddaeedab90e6406a54a8e76c6
@@ -15,18 +17,26 @@ llvm=$prefix/llvm-19.1.7
 export LD_LIBRARY_PATH="$llvm/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p "$work" "$out"
 state() { printf '%s\t%s\n' "$(date -Iseconds)" "$1" > "$out/status.next"; mv "$out/status.next" "$out/status"; }
-case ${1:-status} in
+source_ready() { test -f "$work/source-$sha.complete" && test -f "$src/mbvip/core/mb.h"; }
+case $mode in
+check)
+  missing=0
+  if ! source_ready; then printf 'Source not ready: %s\n' "$src" >&2; missing=1; fi
+  bash "$here/toolchain.sh" "$root" check || missing=1
+  if ((missing)); then exit 1; fi
+  printf 'Source and build tools are ready on the persistent workspace.\n'
+  exit 0;;
 status)
   if test -f "$out/status"; then cat "$out/status"; else printf 'not started\n'; fi
   if test -f "$out/build.log"; then tail -8 "$out/build.log"; fi
   if test -f "$out/source-fetch.log"; then tail -3 "$out/source-fetch.log"; fi
   exit 0;;
 start)
-  nohup bash "$here/run.sh" build > "$out/launch.log" 2>&1 </dev/null &
+  nohup bash "$script" build >> "$out/launch.log" 2>&1 </dev/null &
   printf 'Build requested (PID %s). Log: %s/build.log\n' "$!" "$out"
   exit 0;;
-build);;
-*) echo 'usage: bash tools/dsw-win64/run.sh start|status|build' >&2; exit 2;;
+prepare|build);;
+*) echo 'usage: bash build-jisu.sh [start|status|check|prepare|build]' >&2; exit 2;;
 esac
 exec 9>"$work/build.lock"
 flock -n 9 || { echo 'A build already owns this workspace'; exit 0; }
@@ -42,14 +52,14 @@ fetch_source() (
   git init -q "$incoming"
   remote=https://github.com/weolar/miniblink132.git
   if ! git -C "$incoming" cat-file -e "$sha^{commit}" 2>/dev/null; then
-    git -C "$incoming" -c credential.helper= -c http.version=HTTP/1.1 -c http.lowSpeedLimit=128 -c http.lowSpeedTime=90 fetch --no-tags --depth=1 "$remote" "$sha" || {
+    f=$work/miniblink132-$sha.tar.gz
+    if test -s "$f" || ! timeout 900 git -C "$incoming" -c credential.helper= -c http.version=HTTP/1.1 -c http.lowSpeedLimit=128 -c http.lowSpeedTime=90 fetch --no-tags --depth=1 "$remote" "$sha"; then
       # Use the official snapshot if Git transport drops the pack. Recreate and
       # compare the Git tree, including file modes, before accepting the snapshot.
       staging=$work/verified-source-$sha
       mkdir -p "$staging"
-      f=$work/miniblink132-$sha.tar.gz
       if ! test -s "$f"; then
-        curl -fsSL --retry 2 --connect-timeout 10 --speed-time 90 --speed-limit 128 --max-time 3600 \
+        curl -fSL --http1.1 --retry 2 --connect-timeout 10 --speed-time 90 --speed-limit 128 --max-time 3600 \
           "https://codeload.github.com/weolar/miniblink132/tar.gz/$sha" -o "$f.part"
         gzip -t "$f.part"
         mv "$f.part" "$f"
@@ -62,7 +72,7 @@ fetch_source() (
       mv "$staging" "$src"
       touch "$work/source-$sha.complete"
       return
-    }
+    fi
   fi
   git -C "$incoming" -c core.autocrlf=false checkout --detach "$sha"
   test "$(git -C "$incoming" rev-parse 'HEAD^{tree}')" = "$tree"
@@ -70,20 +80,22 @@ fetch_source() (
   mv "$incoming" "$src"
   touch "$work/source-$sha.complete"
 )
-fetch_source >"$out/source-fetch.log" 2>&1 &
-source_pid=$!
-stage=toolchain
-state "$stage"
-toolchain_rc=0
-bash "$here/toolchain.sh" "$root" || toolchain_rc=$?
-stage=source
-state "$stage"
-source_rc=0
-wait "$source_pid" || source_rc=$?
-# The source worker shares this build's lock. Reap it before recording a failure
-# so a retry cannot report a fresh start while the old fetch still owns the lock.
-if ((toolchain_rc)); then stage=toolchain; exit "$toolchain_rc"; fi
-if ((source_rc)); then exit "$source_rc"; fi
+if ! source_ready || ! bash "$here/toolchain.sh" "$root" check; then
+  fetch_source >"$out/source-fetch.log" 2>&1 &
+  source_pid=$!
+  stage=toolchain
+  state "$stage"
+  toolchain_rc=0
+  bash "$here/toolchain.sh" "$root" || toolchain_rc=$?
+  stage=source
+  state "$stage"
+  source_rc=0
+  wait "$source_pid" || source_rc=$?
+  # Reap the source worker before reporting failure; it holds the build lock.
+  if ((toolchain_rc)); then stage=toolchain; exit "$toolchain_rc"; fi
+  if ((source_rc)); then exit "$source_rc"; fi
+fi
+if [[ $mode == prepare ]]; then state prepared; exit 0; fi
 stage=generate
 state "$stage"
 python3 "$here/build.py" generate --source "$src" --build "$build" --tools "$llvm" \
@@ -99,7 +111,7 @@ elif test -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us; then
   period=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us)
   if ((quota>0)); then threads=$(( (quota+period-1)/period )); fi
 fi
-ninja -C "$build" -j "${DSW_JOBS:-$threads}"
+"$prefix/bin/ninja" -C "$build" -j "${DSW_JOBS:-$threads}"
 stage=package
 state "$stage"
 python3 "$here/build.py" package --build "$build" --tools "$llvm" --output "$out/$sha"
