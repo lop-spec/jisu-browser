@@ -61,7 +61,9 @@ try {
     Set-Content -LiteralPath (Join-Path $work 'run.json') -Value $run -Encoding ascii
     if ($engine -eq 'WebView2') {
       $exe = $Jisu
-      $line = '"{0}" --udf "{1}" --no-agent --no-spare --no-activate --bounds 10,10,1024,768' -f $url,$profile
+      New-Item -ItemType Directory -Path $profile | Out-Null
+      Set-Content -LiteralPath (Join-Path $profile 'jisu-settings.json') -Encoding ascii -Value '{"bookmarkBar":false,"importedDefaultBrowser":true}'
+      $line = '--udf "{0}" --metrics "{1}" --no-agent --no-spare --no-activate --bounds 10,10,1024,768 --single-argument {2}' -f $profile,(Join-Path $Output "webview-$run.json"),$url
     } else {
       $exe = $MiniBlink
       $line = '"{0}" "{1}" {2} write' -f (Join-Path (Split-Path -Parent $exe) 'mb132_x64.dll'),$profile,$port
