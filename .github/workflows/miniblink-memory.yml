@@ -1,0 +1,45 @@
+name: MiniBlink memory comparison
+on:
+  push:
+    branches: [miniblink-memory]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46567384242
+          name: jisu-browser-win-x64-80fa427cf4d942239d36d4886b3cfa3184590fa4
+          path: baseline
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 46567384296
+          name: jisu-miniblink-host-win-x64-80fa427cf4d942239d36d4886b3cfa3184590fa4
+          path: mini
+      - name: Measure both bundles on a private desktop in the same runner
+        shell: pwsh
+        run: |
+          $hostExe = @(Get-ChildItem -LiteralPath mini -Recurse -Filter jisu-miniblink-host.exe -File)
+          if ($hostExe.Count -ne 1) { throw 'Expected exactly one MiniBlink test host' }
+          $jisu = (Resolve-Path 'baseline/jisu-browser/jisu-browser.exe').Path
+          $script = (Resolve-Path 'measure/miniblink-memory.ps1').Path
+          $out = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/mb-memory-evidence" -Force).FullName
+          $line = 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{0}" -Jisu "{1}" -MiniBlink "{2}" -Output "{3}"' -f $script,$jisu,$hostExe[0].FullName,$out
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ./tools/run-on-hidden-desktop.ps1 -CommandLine $line -TimeoutSeconds 160 -OutputFile "$out/measure.log"
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: memory-comparison
+          path: ${{ runner.temp }}/mb-memory-evidence/
+          if-no-files-found: warn
