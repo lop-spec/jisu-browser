@@ -74,10 +74,16 @@ fetch_source >"$out/source-fetch.log" 2>&1 &
 source_pid=$!
 stage=toolchain
 state "$stage"
-bash "$here/toolchain.sh" "$root"
+toolchain_rc=0
+bash "$here/toolchain.sh" "$root" || toolchain_rc=$?
 stage=source
 state "$stage"
-wait "$source_pid"
+source_rc=0
+wait "$source_pid" || source_rc=$?
+# The source worker shares this build's lock. Reap it before recording a failure
+# so a retry cannot report a fresh start while the old fetch still owns the lock.
+if ((toolchain_rc)); then stage=toolchain; exit "$toolchain_rc"; fi
+if ((source_rc)); then exit "$source_rc"; fi
 stage=generate
 state "$stage"
 python3 "$here/build.py" generate --source "$src" --build "$build" --tools "$llvm" \

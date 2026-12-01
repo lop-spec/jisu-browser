@@ -20,7 +20,15 @@ if ! test -f "$llvm/.complete"; then
     python3 "$here/download.py" "https://mirrors.tuna.tsinghua.edu.cn/llvm-apt/jammy/$file" "$size" "$sha" "$name"
     dpkg-deb -x "$name" "$llvm"
   done < "$here/llvm.lock"
-  for t in clang-cl lld-link llvm-lib llvm-rc llvm-ml llvm-readobj; do test -x "$bin/$t"; ldd "$bin/$t" | awk '/not found/ {print; bad=1} END {exit bad}'; done
+  # The pinned Linux package ships clang but not the clang-cl driver alias.
+  # Clang selects the MSVC-compatible command line from the executable name.
+  if ! test -e "$bin/clang-cl" && ! test -L "$bin/clang-cl"; then
+    ln -s clang "$bin/clang-cl"
+  fi
+  for t in clang-cl lld-link llvm-lib llvm-rc llvm-ml llvm-readobj; do
+    test -x "$bin/$t" || { echo "Missing LLVM tool: $bin/$t" >&2; exit 1; }
+    ldd "$bin/$t" | awk '/not found/ {print; bad=1} END {exit bad}'
+  done
   "$bin/clang-cl" --version
   touch "$llvm/.complete"
 fi
