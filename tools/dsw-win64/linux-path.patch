@@ -1,0 +1,14 @@
+diff --git a/base/location.cc b/base/location.cc
+--- a/base/location.cc
++++ b/base/location.cc
+@@ -62,7 +62,9 @@ constexpr bool StrEndsWith(const char* name, size_t prefix_len, const char* expected
+     if (name_len != prefix_len + expected_len)
+         return false;
+     for (size_t i = 0; i < expected_len; ++i) {
+-        if (name[i + prefix_len] != expected[i])
++        const char lhs = name[i + prefix_len];
++        const char rhs = expected[i];
++        if (lhs != rhs && !((lhs == '/' || lhs == '\\') && (rhs == '/' || rhs == '\\')))
+             return false;
+     }
+     return true;

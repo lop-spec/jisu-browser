@@ -17,7 +17,10 @@ llvm=$prefix/llvm-19.1.7
 export LD_LIBRARY_PATH="$llvm/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 mkdir -p "$work" "$out"
 state() { printf '%s\t%s\n' "$(date -Iseconds)" "$1" > "$out/status.next"; mv "$out/status.next" "$out/status"; }
-source_ready() { test -f "$work/source-$sha.complete" && test -f "$src/mbvip/core/mb.h"; }
+source_ready() {
+  test -f "$work/source-$sha.complete" && test -f "$src/mbvip/core/mb.h" &&
+    test "$(git -C "$src" write-tree)" = "$tree"
+}
 case $mode in
 check)
   missing=0
@@ -41,8 +44,26 @@ esac
 # Keep the same lock across the fetch, checkout, and re-exec of the updated script.
 if [[ $mode != _synced ]]; then exec 9>>"$work/build.lock"; fi
 flock -n 9 || { echo 'A build already owns this workspace'; exit 1; }
+log_offset=$(stat -c %s "$out/build.log" 2>/dev/null || printf '0')
 exec >> "$out/build.log" 2>&1
-trap 'rc=$?; if ((rc)); then state "failed ($rc): $stage"; fi' EXIT
+stage=starting
+finish() {
+  rc=$?
+  trap - EXIT
+  if ((rc)); then state "failed ($rc): $stage"; fi
+  python3 - "$out" "$stage" "$rc" "$log_offset" <<'PY'
+import datetime,json,pathlib,re,sys
+out,stage,rc,offset=sys.argv[1:]; out=pathlib.Path(out)
+with (out/'build.log').open('rb') as f:
+    f.seek(int(offset)); log=f.read().decode(errors='replace')
+errors=[s for s in log.splitlines() if re.search(r'^(FAILED:|fatal:|Error:|AssertionError:|Traceback|ninja: build stopped)|(?:fatal )?error:',s)]
+(out/'errors.log').write_text('\n'.join(errors)+'\n')
+state=dict(stage=stage,exit_code=int(rc),time=datetime.datetime.now(datetime.timezone.utc).isoformat(),errors=len(errors),log=str(out/'build.log'))
+p=out/'result.next'; p.write_text(json.dumps(state,indent=2)+'\n'); p.replace(out/'result.json')
+PY
+  exit "$rc"
+}
+trap finish EXIT
 repo=$(cd -- "$here/../.." && pwd)
 if [[ $mode == build ]]; then
   stage=sync-main
@@ -69,41 +90,7 @@ fi
 stage=source
 printf '\n%s: %s\n' "$(date -Iseconds)" "$stage"
 state "$stage"
-fetch_source() (
-  if test -f "$work/source-$sha.complete" && test -f "$src/mbvip/core/mb.h"; then return; fi
-  incoming=$work/source-$sha.incomplete
-  mkdir -p "$incoming" "$(dirname "$src")"
-  git init -q "$incoming"
-  remote=https://github.com/weolar/miniblink132.git
-  if ! git -C "$incoming" cat-file -e "$sha^{commit}" 2>/dev/null; then
-    f=$work/miniblink132-$sha.tar.gz
-    if test -s "$f" || ! timeout 900 git -C "$incoming" -c credential.helper= -c http.version=HTTP/1.1 -c http.lowSpeedLimit=128 -c http.lowSpeedTime=90 fetch --no-tags --depth=1 "$remote" "$sha"; then
-      # Use the official snapshot if Git transport drops the pack. Recreate and
-      # compare the Git tree, including file modes, before accepting the snapshot.
-      staging=$work/verified-source-$sha
-      mkdir -p "$staging"
-      if ! test -s "$f"; then
-        curl -fSL --http1.1 --retry 2 --connect-timeout 10 --speed-time 90 --speed-limit 128 --max-time 3600 \
-          "https://codeload.github.com/weolar/miniblink132/tar.gz/$sha" -o "$f.part"
-        gzip -t "$f.part"
-        mv "$f.part" "$f"
-      fi
-      tar --extract --gzip --no-same-owner --file "$f" --directory "$staging" --strip-components=1
-      git init -q "$staging"
-      git -C "$staging" -c core.autocrlf=false -c core.filemode=true add -f -- .
-      test "$(git -C "$staging" write-tree)" = "$tree"
-      test ! -e "$src"
-      mv "$staging" "$src"
-      touch "$work/source-$sha.complete"
-      return
-    fi
-  fi
-  git -C "$incoming" -c core.autocrlf=false checkout --detach "$sha"
-  test "$(git -C "$incoming" rev-parse 'HEAD^{tree}')" = "$tree"
-  test ! -e "$src"
-  mv "$incoming" "$src"
-  touch "$work/source-$sha.complete"
-)
+fetch_source() { python3 "$here/source.py" "$root"; }
 if ! source_ready || ! bash "$here/toolchain.sh" "$root" check; then
   fetch_source >"$out/source-fetch.log" 2>&1 &
   source_pid=$!
@@ -124,19 +111,22 @@ stage=generate
 state "$stage"
 python3 "$here/build.py" generate --source "$src" --build "$build" --tools "$llvm" \
   --sdk "$prefix/msvc-sdk-26100" --nasm "$prefix/bin/nasm"
+stage=toolchain-check
+state "$stage"
+python3 "$here/build.py" check-sdk --build "$build" --tools "$llvm" --sdk "$prefix/msvc-sdk-26100"
 stage=compile
 state "$stage"
 export NINJA_STATUS='[%f/%t] '
 threads=$(nproc)
-if read -r quota period < /sys/fs/cgroup/cpu.max 2>/dev/null && [[ $quota != max ]]; then
+if test -r /sys/fs/cgroup/cpu.max && read -r quota period < /sys/fs/cgroup/cpu.max && [[ $quota != max ]]; then
   threads=$(( (quota+period-1)/period ))
 elif test -r /sys/fs/cgroup/cpu/cpu.cfs_quota_us; then
   quota=$(cat /sys/fs/cgroup/cpu/cpu.cfs_quota_us)
   period=$(cat /sys/fs/cgroup/cpu/cpu.cfs_period_us)
   if ((quota>0)); then threads=$(( (quota+period-1)/period )); fi
 fi
-"$prefix/bin/ninja" -C "$build" -j "${DSW_JOBS:-$threads}"
+"$prefix/bin/ninja" -C "$build" -j "${DSW_JOBS:-$threads}" -k 0
 stage=package
 state "$stage"
-python3 "$here/build.py" package --build "$build" --tools "$llvm" --output "$out/$sha"
+python3 "$here/build.py" package --source "$src" --build "$build" --tools "$llvm" --output "$out/$sha"
 state package-ready

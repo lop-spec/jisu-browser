@@ -17,7 +17,9 @@ check() {
   for item in "$bin"/{clang-cl,lld-link,llvm-lib,llvm-rc,llvm-ml,llvm-readobj} "$prefix/bin"/{nasm,ninja,xwin}; do
     if ! test -x "$item"; then printf 'Missing tool: %s\n' "$item" >&2; missing=1; fi
   done
-  for item in "$llvm/.complete" "$sdk/.complete" "$sdk/crt/include/vcruntime.h"; do
+  for item in "$llvm/.complete" "$sdk/.complete" "$sdk/crt/include/vcruntime.h" \
+              "$sdk/crt/include/atldef.h" "$sdk/crt/lib/x86_64/atls.lib" \
+              "$sdk/sdk/include/shared/dxgitype.h"; do
     if ! test -f "$item"; then printf 'Missing toolchain file: %s\n' "$item" >&2; missing=1; fi
   done
   return "$missing"
@@ -67,7 +69,7 @@ if ! test -f "$llvm/.complete"; then
   "$bin/clang-cl" --version
   touch "$llvm/.complete"
 fi
-if ! test -f "$sdk/.complete"; then
+if ! test -f "$sdk/.complete" || ! test -f "$sdk/crt/include/atldef.h" || ! test -f "$sdk/crt/lib/x86_64/atls.lib"; then
   cd "$cache/xwin-0.10.0"
   f=xwin-0.10.0-x86_64-unknown-linux-musl.tar.gz
   hash=d870eb4b2f390878af6da1ccd3cf321d22fcb72720984853b4be732ae597fc88
@@ -76,7 +78,7 @@ if ! test -f "$sdk/.complete"; then
   fi
   tar -xzf "$f" --strip-components=1 --wildcards '*/xwin'
   install -m755 xwin "$prefix/bin/xwin"
-  "$prefix/bin/xwin" --accept-license --arch x86_64 --crt-version 14.44.17.14 --sdk-version 10.0.26100 \
+  "$prefix/bin/xwin" --accept-license --arch x86_64 --include-atl --crt-version 14.44.17.14 --sdk-version 10.0.26100 \
     --cache-dir "$cache/xwin-0.10.0/packages" --timeout 150 splat --output "$sdk"
   test -d "$sdk/sdk/include/um" && test -d "$sdk/crt/include"
   touch "$sdk/.complete"
